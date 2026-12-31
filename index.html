@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PDF赤入れ v0.1.0（対象を選んでから操作）</title>
+<title>PDF赤入れ v0.1.1（対象を選んでから操作）</title>
 <style>
   :root{color-scheme:light}
   html,body{height:100%}
@@ -50,7 +50,7 @@
 </head>
 <body>
 <header>
-  <h1>PDF赤入れ v0.1.0（対象を選んでから操作）</h1>
+  <h1>PDF赤入れ v0.1.1（対象を選んでから操作）</h1>
   <div id="guide">まず、校正するPDFを選んでください。</div>
   <div id="fileinfo">ファイルはこのブラウザの中だけで扱い、外部へ送りません。部品は同梱されているので、インターネット接続は必要ありません。</div>
 </header>
@@ -102,6 +102,7 @@
     <textarea id="globalnote" placeholder="例：和文中の半角カンマは全角の読点「，」に統一してください。"></textarea>
     <h2>書き出し</h2>
     <button class="act primary" id="exportpdf" disabled style="width:100%;margin:4px 0">校正済みPDFを書き出す</button>
+    <div id="screensettings">
     <label style="display:block;font-size:13px;margin:6px 0 2px">指示一覧の形式
       <select id="listformat" style="width:100%;padding:7px;font-size:14px;margin-top:3px">
         <option value="txt" selected>テキスト（.txt）</option>
@@ -109,8 +110,9 @@
         <option value="md">Markdown（.md）</option>
       </select>
     </label>
+    </div>
     <button class="act" id="exportlist" disabled style="width:100%;margin:4px 0">指示一覧を書き出す</button>
-    <div style="font-size:13px;line-height:1.6">
+    <div id="foldersettings" style="font-size:13px;line-height:1.6">
       既定の出力先フォルダ<br>
       <span id="foldername" style="word-break:break-all">（指定なし）</span><br>
       <button class="tool" id="choosefolder">フォルダを選ぶ</button>
@@ -480,6 +482,7 @@ function saveSettings(patch){
   const cur=loadSettings();
   try{localStorage.setItem("proofread:settings",JSON.stringify({...cur,...patch}))}catch(e){}
 }
+let appListFormat=null;
 (function initSettings(){
   const st=loadSettings();
   if(st.listFormat)$("listformat").value=st.listFormat;
@@ -488,13 +491,24 @@ function saveSettings(patch){
   window.__folderSetting=path=>{
     $("foldername").textContent=path||"（指定なし）";
   };
+  window.__appSettings=s=>{
+    if(!s)return;
+    if(s.listFormat){
+      appListFormat=s.listFormat;
+      $("listformat").value=s.listFormat;
+      saveSettings({listFormat:s.listFormat});
+    }
+    if("folder" in s)window.__folderSetting(s.folder);
+  };
   if(bridge){
-    $("choosefolder").onclick=()=>bridge.postMessage({action:"chooseFolder"});
-    $("clearfolder").onclick=()=>bridge.postMessage({action:"clearFolder"});
-    bridge.postMessage({action:"getFolder"});
+    // アプリケーション版では、既定の出力先フォルダと指示一覧の形式は
+    // 設定メニュー（Command+,）で指定するので、画面側の欄は表示しない。
+    $("screensettings").style.display="none";
+    $("foldersettings").style.display="none";
+    bridge.postMessage({action:"getSettings",localFormat:st.listFormat||"txt"});
   }else{
     $("choosefolder").disabled=true;$("clearfolder").disabled=true;
-    $("foldernote").textContent="ブラウザ版では、書き出しの保存ダイアログで出力先を指定してください。既定の出力先フォルダの設定は、アプリケーション版で使えます。";
+    $("foldernote").textContent="ブラウザ版では、書き出しの保存ダイアログで出力先を指定してください。既定の出力先フォルダの設定は、アプリケーション版の設定メニューで使えます。";
   }
 })();
 async function saveBytes(bytes,name,type){
@@ -583,7 +597,7 @@ function makeDocx(lines){
     {name:"word/document.xml",data:documentXml}]);
 }
 $("exportlist").onclick=async()=>{
-  const fmt=$("listformat").value;
+  const fmt=appListFormat||$("listformat").value;
   const sorted=[...marks].sort((a,b)=>a.page-b.page);
   const g=$("globalnote").value.trim();
   const base=fileName.replace(/\.pdf$/i,"")+"_校正指示一覧";
