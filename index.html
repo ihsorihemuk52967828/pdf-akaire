@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF赤入れ v17（対象を選んでから操作）</title>
+<style>
+  :root{color-scheme:light}
+  html,body{height:100%}
+  body{font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;margin:0;background:#f4f4f2;color:#222;display:flex;flex-direction:column;overflow:hidden}
+  header{background:#fff;border-bottom:1px solid #ddd;padding:10px 16px;flex:none;z-index:10}
+  h1{font-size:17px;margin:0 0 4px}
+  #guide{font-size:15px;font-weight:600;color:#b00020;overflow-wrap:anywhere}
+  #fileinfo{font-size:13px;color:#555}
+  main{display:flex;gap:12px;padding:12px;align-items:stretch;flex:1;min-height:0}
+  #tools{background:#fff;border:1px solid #ddd;border-radius:8px;padding:10px;width:190px;flex:none;overflow-y:auto}
+  #tools h2{font-size:13px;margin:6px 0;color:#555}
+  .tool{display:block;width:100%;text-align:left;margin:4px 0;padding:8px 10px;border:1px solid #ccc;border-radius:6px;background:#fff;font-size:14px;cursor:pointer}
+  .tool.active{background:#b00020;color:#fff;border-color:#b00020}
+  .tool:disabled{opacity:.4;cursor:default}
+  #stage{flex:1;min-width:0;overflow:auto;min-height:0}
+  #drop{border:2px dashed #999;border-radius:10px;background:#fff;padding:48px 20px;text-align:center;font-size:16px}
+  #drop.over{border-color:#b00020;background:#fff5f5}
+  #pagewrap{position:relative;margin:0 auto;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.25);width:fit-content}
+  canvas{display:block}
+  #textlayer{position:absolute;left:0;top:0;overflow:hidden;line-height:1;text-align:initial;z-index:1;user-select:none;-webkit-user-select:none;cursor:text;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0}
+  #textlayer span,#textlayer br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%}
+  #textlayer ::selection{background:rgba(0,90,255,.28)}
+  svg#sheet{position:absolute;left:0;top:0;z-index:2;pointer-events:none}
+  svg#sheet text{fill:#d40000;font-size:13px;font-weight:600;paint-order:stroke;stroke:#fff;stroke-width:3px}
+  svg#sheet .mark{cursor:pointer;pointer-events:all}
+  svg#sheet .hit{fill:rgba(0,0,0,0);stroke:none}
+  #targetinfo{font-size:13px;background:#e8f0fe;border:1px solid #b6ccf5;border-radius:6px;padding:7px 9px;margin:4px 0 8px;word-break:break-all}
+  svg#sheet .sel{outline:none;filter:drop-shadow(0 0 3px #06c)}
+  #pager{display:flex;gap:8px;align-items:center;justify-content:center;margin:0 auto 10px;font-size:14px;position:sticky;top:0;left:0;z-index:5;width:fit-content;background:#f4f4f2;padding:6px 8px;border-radius:0 0 8px 8px}
+  button.act{padding:8px 14px;border:1px solid #999;border-radius:6px;background:#fff;font-size:14px;cursor:pointer}
+  button.act:disabled{opacity:.4;cursor:default}
+  button.primary{background:#b00020;color:#fff;border-color:#b00020;font-weight:600}
+  #side{width:260px;flex:none;background:#fff;border:1px solid #ddd;border-radius:8px;padding:10px;overflow-y:auto}
+  #side h2{font-size:13px;margin:6px 0;color:#555}
+  #list{list-style:none;margin:0;padding:0;font-size:13px;max-height:46vh;overflow:auto}
+  #list li{padding:5px 6px;border-bottom:1px solid #eee;cursor:pointer}
+  #list li.sel{background:#e8f0fe}
+  #editor{border-top:1px solid #ddd;margin-top:8px;padding-top:8px;display:none}
+  #editor input{width:100%;box-sizing:border-box;padding:7px;font-size:14px;margin:4px 0}
+  #globalnote{width:100%;box-sizing:border-box;height:64px;font-size:13px}
+  #done{display:none;background:#e6f4ea;border:1px solid #34a853;border-radius:8px;padding:12px;margin:10px 0;font-size:15px}
+  .note{font-size:12px;color:#666;line-height:1.5}
+</style>
+</head>
+<body>
+<header>
+  <h1>PDF赤入れ v17（対象を選んでから操作）</h1>
+  <div id="guide">まず、校正するPDFを選んでください。</div>
+  <div id="fileinfo">ファイルはこのブラウザの中だけで扱い、外部へ送りません。部品は同梱されているので、インターネット接続は必要ありません。</div>
+</header>
+<main>
+  <nav id="tools">
+    <h2>1. 対象（操作する文字列）</h2>
+    <div id="targetinfo">まだ選ばれていません。頁の文字列をドラッグして選んでください。1文字ならクリックでも選べます。文字列でない場所は、範囲をドラッグして囲めます。</div>
+    <h2>2. 操作（対象を選ぶとクリックできます）</h2>
+    <div id="toolbtns"></div>
+    <h2>その他の操作</h2>
+    <button class="tool" id="undo" disabled>最後の赤字を取り消す</button>
+    <button class="tool" id="clearpage" disabled>この頁の赤字をすべて消す</button>
+    <button class="tool" id="resetwork" disabled>保存した一覧を消して最初から</button>
+  </nav>
+
+  <section id="stage">
+    <div id="drop">
+      <p>校正するPDFをここへドラッグ＆ドロップしてください。</p>
+      <p>または</p>
+      <label class="act primary" style="display:inline-block;padding:10px 18px;border-radius:6px;cursor:pointer">
+        PDFを選ぶ<input type="file" id="file" accept="application/pdf" hidden>
+      </label>
+    </div>
+    <div id="viewer" style="display:none">
+      <div id="pager">
+        <button class="act" id="prev">前の頁</button>
+        <span id="pageno"></span>
+        <button class="act" id="next">次の頁</button>
+        <button class="act" id="zoomout">縮小</button>
+        <span id="zoompct"></span>
+        <button class="act" id="zoomin">拡大</button>
+      </div>
+      <div id="pagewrap"><canvas id="canvas"></canvas><div id="textlayer"></div><svg id="sheet"></svg></div>
+      <div id="done"></div>
+    </div>
+  </section>
+
+  <aside id="side">
+    <h2>置いた赤字の一覧</h2>
+    <ul id="list"><li style="cursor:default;color:#888">まだありません</li></ul>
+    <div id="editor">
+      <div style="font-size:13px;font-weight:600">選んだ赤字</div>
+      <input id="edittext" placeholder="文字列">
+      <button class="act" id="applyedit">文字列を直す</button>
+      <button class="act" id="deletemark">この赤字を消す</button>
+      <p class="note">赤字をクリックするとその赤字が選ばれ、ドラッグで移動できます。頁をクリックしても新しい赤字は追加されません。</p>
+    </div>
+    <h2>全体に及ぶ指示（表記統一など）</h2>
+    <textarea id="globalnote" placeholder="例：和文中の半角カンマは全角の読点「，」に統一してください。"></textarea>
+    <h2>書き出し</h2>
+    <button class="act primary" id="exportpdf" disabled style="width:100%;margin:4px 0">校正済みPDFを書き出す</button>
+    <label style="display:block;font-size:13px;margin:6px 0 2px">指示一覧の形式
+      <select id="listformat" style="width:100%;padding:7px;font-size:14px;margin-top:3px">
+        <option value="txt" selected>テキスト（.txt）</option>
+        <option value="docx">Word（.docx）</option>
+        <option value="md">Markdown（.md）</option>
+      </select>
+    </label>
+    <button class="act" id="exportlist" disabled style="width:100%;margin:4px 0">指示一覧を書き出す</button>
+    <div style="font-size:13px;line-height:1.6">
+      既定の出力先フォルダ<br>
+      <span id="foldername" style="word-break:break-all">（指定なし）</span><br>
+      <button class="tool" id="choosefolder">フォルダを選ぶ</button>
+      <button class="tool" id="clearfolder">指定なしに戻す</button>
+      <div id="foldernote" style="color:#666"></div>
+    </div>
+    <p class="note">赤字は頁へ描き込む形で書き出します。右側の「置いた赤字の一覧」は、このブラウザの中に自動で保存されます。同じPDFを開き直すと、一覧と赤字が戻ります。</p>
+  </aside>
+</main>
+
+<script src="lib/pdf.min.js"></script>
+<script src="lib/pdf-lib.min.js"></script>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc="lib/pdf.worker.min.js";
+const TOOLS=[
+ ["replace","差し替え","差し替え後の文字列を入力してください",true],
+ ["delete","トル（削除）","",false],
+ ["keep","イキ（そのまま）","",false],
+ ["insert","挿入","挿入する文字列を入力してください",true],
+ ["newline","改行","",false],
+ ["nonewline","改行しない","",false],
+ ["space","字間をあける","",false],
+ ["nospace","字間をつめる","",false],
+ ["ruby","ルビ","ルビの読みを入力してください",true],
+ ["box","囲み＋注記","注記の文を入力してください",true],
+ ["text","自由な文字列","文字列を入力してください",true],
+ ["line","赤線（対象に引く）","",false],
+];
+let pdfDoc=null,pdfBytes=null,fileName="",pageNo=1,scale=1.4,marks=[],selected=null,target=null,dragRect=null,pageChars=[],pageSegments=[];
+const $=id=>document.getElementById(id);
+const guide=t=>$("guide").textContent=t;
+
+const tb=$("toolbtns");
+TOOLS.forEach(([id,label])=>{
+  const b=document.createElement("button");b.className="tool";b.textContent=label;b.dataset.id=id;b.disabled=true;
+  b.onclick=()=>applyTool(id,label);
+  tb.appendChild(b);
+});
+function shortText(t,n=40){t=String(t||"");return t.length>n?t.slice(0,n)+"…（"+t.length+"文字）":t}
+function updateToolState(){
+  document.querySelectorAll(".tool[data-id]").forEach(b=>b.disabled=!target);
+  $("targetinfo").textContent=target
+    ? "対象：「"+shortText(target.text)+"」（"+target.page+"頁）　左の操作をクリックしてください。"
+    : "まだ選ばれていません。頁の文字列をドラッグして選んでください。1文字ならクリックでも選べます。文字列でない場所は、範囲をドラッグして囲めます。";
+}
+function applyTool(id,label){
+  if(!target){guide("まず、操作する文字列を頁の上で選んでください。");return}
+  const def=TOOLS.find(t=>t[0]===id);
+  let text="";
+  if(def[3]){text=prompt("対象「"+shortText(target.text)+"」への"+label+"："+def[2],"");
+    if(text===null||text===""){guide("取り消しました。対象はそのまま選ばれています。操作をクリックし直してください。");return}}
+  const r=target.rects[0];
+  marks.push({type:id,page:target.page,x:r.x+r.w/2,y:r.y+r.h/2,text,
+    targetText:target.text,rects:target.rects.map(q=>({...q}))});
+  selected=marks[marks.length-1];saveWork();
+  target=null;window.getSelection().removeAllRanges();
+  updateToolState();drawMarks();refreshList();showEditor();
+  guide("対象に「"+label+"」を付けました。続ける場合は、次の文字列を選んでください。終わったら右下の「校正済みPDFを書き出す」をクリックしてください。");
+}
+
+function workKey(){return "proofread:"+fileName+":"+pdfBytes.length}
+function saveWork(){
+  if(!pdfDoc)return;
+  try{localStorage.setItem(workKey(),JSON.stringify(
+    {marks,globalnote:$("globalnote").value,at:Date.now()}))}catch(e){}
+}
+async function loadFile(file){
+  if(!file)return;
+  fileName=file.name;
+  pdfBytes=new Uint8Array(await file.arrayBuffer());
+  pdfDoc=await pdfjsLib.getDocument({data:pdfBytes.slice()}).promise;
+  pageNo=1;marks=[];selected=null;target=null;
+  $("drop").style.display="none";$("viewer").style.display="block";
+  $("undo").disabled=false;$("clearpage").disabled=false;$("resetwork").disabled=false;
+  $("exportpdf").disabled=false;$("exportlist").disabled=false;
+  updateToolState();
+  $("fileinfo").textContent=fileName+"（"+pdfDoc.numPages+"頁）　ファイルはこのブラウザの中だけで扱い、外部へ送りません。";
+  guide("まず、操作する文字列を頁の上でドラッグして選んでください。1文字ならクリックでも選べます。");
+  await render();
+  let restored=0;
+  try{
+    const saved=JSON.parse(localStorage.getItem(workKey())||"null");
+    if(saved&&Array.isArray(saved.marks)&&saved.marks.length){
+      marks=saved.marks;restored=marks.length;
+      if(saved.globalnote)$("globalnote").value=saved.globalnote;
+      drawMarks();
+      guide("保存されていた「置いた赤字の一覧」を戻しました。赤字は"+restored+"件です。続けて直せます。最初からやり直す場合は、左下の「保存した一覧を消して最初から」をクリックしてください。");
+    }
+  }catch(e){}
+  refreshList();
+}
+$("file").onchange=e=>loadFile(e.target.files[0]);
+const drop=$("drop");
+drop.ondragover=e=>{e.preventDefault();drop.classList.add("over")};
+drop.ondragleave=()=>drop.classList.remove("over");
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove("over");loadFile(e.dataTransfer.files[0])};
+
+async function render(){
+  const page=await pdfDoc.getPage(pageNo);
+  const vp=page.getViewport({scale});
+  const c=$("canvas");c.width=vp.width;c.height=vp.height;
+  await page.render({canvasContext:c.getContext("2d"),viewport:vp}).promise;
+  const tl=$("textlayer");tl.innerHTML="";
+  tl.style.width=vp.width+"px";tl.style.height=vp.height+"px";
+  tl.style.setProperty("--scale-factor",scale);
+  const tc=await page.getTextContent();
+  await pdfjsLib.renderTextLayer({textContentSource:tc,textContent:tc,container:tl,viewport:vp,textDivs:[]}).promise;
+  const s=$("sheet");s.setAttribute("width",vp.width);s.setAttribute("height",vp.height);
+  s.setAttribute("viewBox",`0 0 ${vp.width} ${vp.height}`);
+  $("pageno").textContent=pageNo+" / "+pdfDoc.numPages+" 頁";
+  $("zoompct").textContent=Math.round(scale*100)+"%";
+  buildChars();
+  drawMarks(vp);
+}
+function markLabel(m){
+  return {delete:"トル",replace:m.text,keep:"イキ",insert:"挿入："+m.text,newline:"改行",
+    nonewline:"改行しない",space:"字間あける",nospace:"字間つめる",
+    ruby:"ルビ："+m.text,box:m.text,text:m.text,line:""}[m.type]||m.text;
+}
+function drawMarks(vp){
+  const s=$("sheet");s.innerHTML="";
+  const W=vp?vp.width:$("canvas").width,H=vp?vp.height:$("canvas").height;
+  const NS="http://www.w3.org/2000/svg";
+  const mk=(parent,tag,attrs,text)=>{const el=document.createElementNS(NS,tag);
+    for(const k in attrs)el.setAttribute(k,attrs[k]);if(text!=null)el.textContent=text;
+    parent.appendChild(el);return el};
+  if(target&&target.page===pageNo){
+    target.rects.forEach(r=>mk(s,"rect",{x:r.x*W,y:r.y*H,width:r.w*W,height:r.h*H,
+      fill:"rgba(0,90,255,0.22)",stroke:"#005aff","stroke-width":1.5}));
+  }
+  if(dragRect){
+    mk(s,"rect",{x:dragRect.x*W,y:dragRect.y*H,width:dragRect.w*W,height:dragRect.h*H,
+      fill:"rgba(0,90,255,0.15)",stroke:"#005aff","stroke-width":1.5,"stroke-dasharray":"5 3"});
+  }
+  marks.filter(m=>m.page===pageNo).forEach(m=>{
+    const g=document.createElementNS(NS,"g");
+    g.setAttribute("class","mark"+(m===selected?" sel":""));
+    const rects=m.rects&&m.rects.length?m.rects:[{x:m.x-0.03,y:m.y-0.01,w:0.06,h:0.02}];
+    const px=rects.map(r=>({x:r.x*W,y:r.y*H,w:r.w*W,h:r.h*H}));
+    const label=markLabel(m);
+    const first=px[0],last=px[px.length-1];
+    let fs=Math.max(10,Math.min(17,first.h*0.75));
+    const mctx=document.createElement("canvas").getContext("2d");
+    const measure=t=>{if(mctx){mctx.font="600 "+fs+"px sans-serif";return mctx.measureText(t).width}
+      return t.length*fs};
+    let tw=label?measure(label):0;
+    if(tw>W-8){fs=Math.max(9,fs*(W-8)/tw);tw=measure(label)}
+    let labelX=tw<=first.w*1.2?first.x+first.w/2-tw/2:first.x;
+    labelX=Math.min(Math.max(labelX,2),Math.max(2,W-tw-2));
+    let labelY=first.y-4;
+    if(labelY<fs)labelY=last.y+last.h+fs+2;
+    const minX=Math.min(...px.map(r=>r.x),label?labelX:1e9)-6;
+    const minY=Math.min(...px.map(r=>r.y),label?labelY-fs:1e9)-6;
+    const maxX=Math.max(...px.map(r=>r.x+r.w),label?labelX+tw:0)+6;
+    const maxY=Math.max(...px.map(r=>r.y+r.h),label?labelY+4:0)+6;
+    mk(g,"rect",{x:minX,y:minY,width:maxX-minX,height:maxY-minY,class:"hit",
+      ...(m===selected?{style:"fill:rgba(0,90,255,0.07);stroke:#005aff;stroke-width:1.5;stroke-dasharray:5 3"}:{})});
+    if(m.type==="delete"||m.type==="replace"){
+      px.forEach(r=>mk(g,"line",{x1:r.x,y1:r.y+r.h/2,x2:r.x+r.w,y2:r.y+r.h/2,stroke:"#d40000","stroke-width":Math.max(1.5,r.h*0.12)}));
+    }else if(m.type==="keep"){
+      px.forEach(r=>mk(g,"rect",{x:r.x-2,y:r.y-2,width:r.w+4,height:r.h+4,fill:"none",stroke:"#d40000","stroke-width":2}));
+    }else if(m.type==="line"){
+      px.forEach(r=>mk(g,"line",{x1:r.x,y1:r.y+r.h+2,x2:r.x+r.w,y2:r.y+r.h+2,stroke:"#d40000","stroke-width":2}));
+    }else if(["insert","newline","nonewline","space","nospace"].includes(m.type)){
+      mk(g,"line",{x1:last.x+last.w,y1:last.y-3,x2:last.x+last.w,y2:last.y+last.h+3,stroke:"#d40000","stroke-width":2});
+    }
+    if(m.type==="box"&&label){
+      mk(g,"rect",{x:labelX-4,y:labelY-fs-3,width:tw+10,height:fs+8,
+        fill:"rgba(255,255,255,0.9)",stroke:"#d40000","stroke-width":2});
+    }
+    if(label)mk(g,"text",{x:labelX,y:labelY,"font-size":fs},label);
+    g.addEventListener("pointerdown",ev=>{ev.preventDefault();ev.stopPropagation();select(m);dragStart(ev,m,W,H)});
+    s.appendChild(g);
+  });
+}
+function dragStart(ev,m,W,H){
+  const sx=ev.clientX,sy=ev.clientY,ox=m.x,oy=m.y;
+  const orects=m.rects?m.rects.map(r=>({...r})):null;
+  const move=e=>{const dx=(e.clientX-sx)/W,dy=(e.clientY-sy)/H;
+    m.x=ox+dx;m.y=oy+dy;
+    if(orects)m.rects=orects.map(r=>({x:r.x+dx,y:r.y+dy,w:r.w,h:r.h}));
+    drawMarks()};
+  const up=()=>{removeEventListener("pointermove",move);removeEventListener("pointerup",up);saveWork()};
+  addEventListener("pointermove",move);addEventListener("pointerup",up);
+}
+function setTarget(text,rects){
+  target={page:pageNo,text,rects};selected=null;
+  updateToolState();drawMarks();refreshList();showEditor();
+  guide("対象「"+shortText(text)+"」を選びました。左の操作（トル、差し替えなど）をクリックしてください。");
+}
+function buildChars(){
+  pageChars=[];pageSegments=[];
+  const base=$("sheet").getBoundingClientRect();
+  if(!base.width||!base.height)return;
+  const ctx=document.createElement("canvas").getContext("2d");
+  const measure=c=>(ctx&&ctx.measureText)?ctx.measureText(c).width:1;
+  document.querySelectorAll("#textlayer span").forEach(span=>{
+    const text=span.textContent;if(!text)return;
+    const r=span.getBoundingClientRect();
+    if(r.width<1||r.height<1)return;
+    const cs=getComputedStyle(span);
+    if(ctx)ctx.font=cs.fontWeight+" "+cs.fontSize+" "+cs.fontFamily;
+    const chars=[...text];
+    let widths=chars.map(measure);
+    let total=widths.reduce((a,b)=>a+b,0);
+    if(!total||!isFinite(total)){widths=chars.map(()=>1);total=chars.length}
+    let x=r.left;
+    chars.forEach((c,i)=>{
+      const w=r.width*widths[i]/total;
+      pageChars.push({ch:c,
+        x:(x-base.left)/base.width,y:(r.top-base.top)/base.height,
+        w:w/base.width,h:r.height/base.height,
+        px:x-base.left,py:r.top-base.top,pw:w,ph:r.height});
+      x+=w;
+    });
+  });
+  const sorted=[...pageChars].sort((a,b)=>(a.py+a.ph/2)-(b.py+b.ph/2)||a.px-b.px);
+  const lines=[];let line=null;
+  for(const c of sorted){
+    const cy=c.py+c.ph/2;
+    if(!line||Math.abs(cy-line.cy)>Math.max(c.ph,line.h)*0.5){
+      line={cy,h:c.ph,chars:[]};lines.push(line);
+    }
+    line.chars.push(c);line.h=Math.max(line.h,c.ph);
+  }
+  for(const L of lines){
+    L.chars.sort((a,b)=>a.px-b.px);
+    let seg=null;
+    for(const c of L.chars){
+      if(!seg||c.px-(seg.x+seg.w)>Math.max(36,c.ph*2.5)){
+        seg={chars:[],x:c.px,y:c.py,w:0,h:c.ph};pageSegments.push(seg);
+      }
+      seg.chars.push(c);c.seg=seg;c.idx=seg.chars.length-1;
+      seg.w=Math.max(seg.w,c.px+c.pw-seg.x);
+      seg.y=Math.min(seg.y,c.py);seg.h=Math.max(seg.h,c.ph);
+    }
+  }
+  pageSegments.sort((a,b)=>a.y-b.y||a.x-b.x);
+}
+function charDist(c,px,py){
+  const dx=Math.max(c.px-px,0,px-(c.px+c.pw));
+  const dy=Math.max(c.py-py,0,py-(c.py+c.ph));
+  return Math.hypot(dx,dy);
+}
+function nearestChar(px,py){
+  let best=null,bestD=Infinity;
+  for(const c of pageChars){
+    const d=charDist(c,px,py);
+    if(d<bestD){bestD=d;best=c}
+  }
+  return best?{char:best,dist:bestD}:null;
+}
+function selectionBetween(a,b){
+  let groups=[];
+  if(a.seg===b.seg){
+    const lo=Math.min(a.idx,b.idx),hi=Math.max(a.idx,b.idx);
+    groups=[a.seg.chars.slice(lo,hi+1)];
+  }else{
+    let s=a,e=b;
+    if(b.seg.y<a.seg.y-2||(Math.abs(b.seg.y-a.seg.y)<=2&&b.seg.x<a.seg.x)){s=b;e=a}
+    const bandL=Math.min(s.seg.x,e.seg.x)-30;
+    const bandR=Math.max(s.seg.x+s.seg.w,e.seg.x+e.seg.w)+30;
+    const segs=pageSegments.filter(g=>
+      g.y>=s.seg.y-2&&g.y<=e.seg.y+2&&g.x<bandR&&g.x+g.w>bandL)
+      .sort((p,q)=>p.y-q.y||p.x-q.x);
+    if(!segs.includes(s.seg))segs.unshift(s.seg);
+    if(!segs.includes(e.seg))segs.push(e.seg);
+    for(const g of segs){
+      if(g===s.seg&&g===e.seg)groups.push(g.chars.slice(s.idx,e.idx+1));
+      else if(g===s.seg)groups.push(g.chars.slice(s.idx));
+      else if(g===e.seg)groups.push(g.chars.slice(0,e.idx+1));
+      else groups.push(g.chars);
+    }
+  }
+  groups=groups.filter(g=>g.length);
+  const rects=groups.map(g=>({
+    x:Math.min(...g.map(c=>c.x)),y:Math.min(...g.map(c=>c.y)),
+    w:Math.max(...g.map(c=>c.x+c.w))-Math.min(...g.map(c=>c.x)),
+    h:Math.max(...g.map(c=>c.y+c.h))-Math.min(...g.map(c=>c.y))}));
+  return {text:groups.flat().map(c=>c.ch).join(""),rects};
+}
+$("textlayer").addEventListener("pointerdown",ev=>{
+  if(!pdfDoc)return;
+  ev.preventDefault();
+  const base=$("sheet").getBoundingClientRect();
+  const px=ev.clientX-base.left,py=ev.clientY-base.top;
+  const near=nearestChar(px,py);
+  if(!near||near.dist>22){
+    const sx=px/base.width,sy=py/base.height;
+    const move=e=>{
+      const cx=(e.clientX-base.left)/base.width,cy=(e.clientY-base.top)/base.height;
+      dragRect={x:Math.min(sx,cx),y:Math.min(sy,cy),w:Math.abs(cx-sx),h:Math.abs(cy-sy)};
+      drawMarks();
+    };
+    const up=e=>{
+      removeEventListener("pointermove",move);removeEventListener("pointerup",up);
+      const moved=Math.hypot(e.clientX-ev.clientX,e.clientY-ev.clientY);
+      if(dragRect&&moved>8){const r=dragRect;dragRect=null;setTarget("（囲んだ範囲）",[r])}
+      else{dragRect=null;target=null;selected=null;updateToolState();drawMarks();refreshList();showEditor();
+        guide("対象の選択を取り消しました。操作する文字列を頁の上で選んでください。")}
+    };
+    addEventListener("pointermove",move);addEventListener("pointerup",up);
+    return;
+  }
+  const start=near.char;let cur=start;
+  const apply=()=>{
+    const sel=selectionBetween(start,cur);
+    target={page:pageNo,text:sel.text,rects:sel.rects};selected=null;
+    updateToolState();drawMarks();refreshList();showEditor();
+  };
+  apply();
+  const move=e=>{
+    const n=nearestChar(e.clientX-base.left,e.clientY-base.top);
+    if(n){cur=n.char;apply()}
+  };
+  const up=()=>{
+    removeEventListener("pointermove",move);removeEventListener("pointerup",up);
+    if(target)guide("対象「"+shortText(target.text)+"」を選びました。左の操作（トル、差し替えなど）をクリックしてください。");
+  };
+  addEventListener("pointermove",move);addEventListener("pointerup",up);
+});
+function labelOf(m){
+  const name=(TOOLS.find(t=>t[0]===m.type)||[])[1]||m.type;
+  return m.page+"頁　"+name+(m.targetText?"　対象「"+shortText(m.targetText,30)+"」":"")+(m.text?"：「"+m.text+"」":"");
+}
+function refreshList(){
+  const ul=$("list");ul.innerHTML="";
+  if(!marks.length){ul.innerHTML='<li style="cursor:default;color:#888">まだありません</li>';return}
+  [...marks].sort((a,b)=>a.page-b.page).forEach(m=>{
+    const li=document.createElement("li");li.textContent=labelOf(m);
+    if(m===selected)li.className="sel";
+    li.onclick=async()=>{pageNo=m.page;select(m);await render();refreshList()};
+    ul.appendChild(li);
+  });
+}
+function select(m){selected=m;target=null;updateToolState();drawMarks();refreshList();showEditor()}
+function showEditor(){
+  $("editor").style.display=selected?"block":"none";
+  if(selected)$("edittext").value=selected.text||"";
+}
+$("applyedit").onclick=()=>{if(selected){selected.text=$("edittext").value;saveWork();drawMarks();refreshList()}};
+$("deletemark").onclick=()=>{marks=marks.filter(m=>m!==selected);selected=null;saveWork();drawMarks();refreshList();showEditor()};
+$("undo").onclick=()=>{marks.pop();selected=null;saveWork();drawMarks();refreshList();showEditor()};
+$("clearpage").onclick=()=>{marks=marks.filter(m=>m.page!==pageNo);selected=null;saveWork();drawMarks();refreshList();showEditor()};
+$("resetwork").onclick=()=>{if(!confirm("保存した「置いた赤字の一覧」を消して、最初からやり直します。よろしいですか。"))return;marks=[];selected=null;target=null;$("globalnote").value="";try{localStorage.removeItem(workKey())}catch(e){}updateToolState();drawMarks();refreshList();showEditor();guide("最初からやり直せます。操作する文字列を頁の上で選んでください。")};
+$("globalnote").addEventListener("input",saveWork);
+addEventListener("keydown",e=>{if((e.key==="Delete"||e.key==="Backspace")&&selected&&document.activeElement.tagName!=="INPUT"&&document.activeElement.tagName!=="TEXTAREA"){marks=marks.filter(m=>m!==selected);selected=null;saveWork();drawMarks();refreshList();showEditor()}});
+$("prev").onclick=async()=>{if(pageNo>1){pageNo--;target=null;updateToolState();await render()}};
+$("next").onclick=async()=>{if(pageNo<pdfDoc.numPages){pageNo++;target=null;updateToolState();await render()}};
+async function zoom(delta){
+  const st=$("stage");
+  const rx=(st.scrollLeft+st.clientWidth/2)/Math.max(1,st.scrollWidth);
+  const ry=(st.scrollTop+st.clientHeight/2)/Math.max(1,st.scrollHeight);
+  scale=Math.min(3,Math.max(0.6,scale+delta));
+  await render();
+  st.scrollLeft=rx*st.scrollWidth-st.clientWidth/2;
+  st.scrollTop=ry*st.scrollHeight-st.clientHeight/2;
+}
+$("zoomin").onclick=()=>zoom(0.2);
+$("zoomout").onclick=()=>zoom(-0.2);
+
+
+function loadSettings(){
+  try{return JSON.parse(localStorage.getItem("proofread:settings")||"{}")}catch(e){return{}}
+}
+function saveSettings(patch){
+  const cur=loadSettings();
+  try{localStorage.setItem("proofread:settings",JSON.stringify({...cur,...patch}))}catch(e){}
+}
+(function initSettings(){
+  const st=loadSettings();
+  if(st.listFormat)$("listformat").value=st.listFormat;
+  $("listformat").addEventListener("change",()=>saveSettings({listFormat:$("listformat").value}));
+  const bridge=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.settings;
+  window.__folderSetting=path=>{
+    $("foldername").textContent=path||"（指定なし）";
+  };
+  if(bridge){
+    $("choosefolder").onclick=()=>bridge.postMessage({action:"chooseFolder"});
+    $("clearfolder").onclick=()=>bridge.postMessage({action:"clearFolder"});
+    bridge.postMessage({action:"getFolder"});
+  }else{
+    $("choosefolder").disabled=true;$("clearfolder").disabled=true;
+    $("foldernote").textContent="ブラウザ版では、書き出しの保存ダイアログで出力先を指定してください。既定の出力先フォルダの設定は、アプリケーション版で使えます。";
+  }
+})();
+async function saveBytes(bytes,name,type){
+  const ext=name.includes(".")?"."+name.split(".").pop():"";
+  if(window.showSaveFilePicker){
+    try{
+      const handle=await window.showSaveFilePicker({
+        suggestedName:name,
+        types:[{description:name,accept:{[type]:[ext]}}]});
+      const w=await handle.createWritable();
+      await w.write(new Blob([bytes],{type}));
+      await w.close();
+      return true;
+    }catch(e){
+      if(e&&e.name==="AbortError")return false;
+    }
+  }
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([bytes],{type}));a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  return true;
+}
+function crc32(bytes){
+  let table=crc32.table;
+  if(!table){
+    table=crc32.table=[];
+    for(let n=0;n<256;n++){let c=n;
+      for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;
+      table[n]=c>>>0}
+  }
+  let crc=0xFFFFFFFF;
+  for(let i=0;i<bytes.length;i++)crc=table[(crc^bytes[i])&0xFF]^(crc>>>8);
+  return (crc^0xFFFFFFFF)>>>0;
+}
+function zipStore(files){
+  const enc=new TextEncoder();
+  const chunks=[];const central=[];let offset=0;
+  const u16=v=>[v&255,(v>>8)&255];
+  const u32=v=>[v&255,(v>>8)&255,(v>>16)&255,(v>>24)&255];
+  for(const f of files){
+    const name=enc.encode(f.name);
+    const data=typeof f.data==="string"?enc.encode(f.data):f.data;
+    const crc=crc32(data);
+    const local=new Uint8Array([0x50,0x4B,3,4,...u16(20),...u16(0x800),...u16(0),
+      ...u16(0),...u16(0),...u32(crc),...u32(data.length),...u32(data.length),
+      ...u16(name.length),...u16(0)]);
+    chunks.push(local,name,data);
+    central.push(new Uint8Array([0x50,0x4B,1,2,...u16(20),...u16(20),...u16(0x800),
+      ...u16(0),...u16(0),...u16(0),...u32(crc),...u32(data.length),
+      ...u32(data.length),...u16(name.length),...u16(0),...u16(0),...u16(0),
+      ...u16(0),...u32(0),...u32(offset)]),name);
+    offset+=local.length+name.length+data.length;
+  }
+  const centralSize=central.reduce((a,c)=>a+c.length,0);
+  const end=new Uint8Array([0x50,0x4B,5,6,...u16(0),...u16(0),
+    ...u16(files.length),...u16(files.length),...u32(centralSize),...u32(offset),...u16(0)]);
+  const out=new Uint8Array(offset+centralSize+end.length);
+  let pos=0;
+  for(const c of [...chunks,...central,end]){out.set(c,pos);pos+=c.length}
+  return out;
+}
+function makeDocx(lines){
+  const esc=t=>t.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const paras=lines.map((line,i)=>{
+    const size=i===0?32:21;
+    const bold=i===0?"<w:b/>":"";
+    return "<w:p><w:r><w:rPr>"+bold+
+      '<w:rFonts w:ascii="Yu Mincho" w:eastAsia="Yu Mincho"/>'+
+      '<w:sz w:val="'+size+'"/></w:rPr>'+
+      '<w:t xml:space="preserve">'+esc(line)+"</w:t></w:r></w:p>";
+  }).join("");
+  const documentXml='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'+
+    "<w:body>"+paras+"</w:body></w:document>";
+  const contentTypes='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'+
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'+
+    '<Default Extension="xml" ContentType="application/xml"/>'+
+    '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
+  const rels='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
+  return zipStore([
+    {name:"[Content_Types].xml",data:contentTypes},
+    {name:"_rels/.rels",data:rels},
+    {name:"word/document.xml",data:documentXml}]);
+}
+$("exportlist").onclick=async()=>{
+  const fmt=$("listformat").value;
+  const sorted=[...marks].sort((a,b)=>a.page-b.page);
+  const g=$("globalnote").value.trim();
+  const base=fileName.replace(/\.pdf$/i,"")+"_校正指示一覧";
+  let bytes,name,type;
+  if(fmt==="md"){
+    let out="# 校正指示一覧\n\n対象："+fileName+"\n\n";
+    sorted.forEach(m=>{out+="- "+labelOf(m)+"\n"});
+    if(g)out+="\n## 全体に及ぶ指示\n\n"+g+"\n";
+    bytes=out;name=base+".md";type="text/markdown";
+  }else if(fmt==="docx"){
+    const lines=["校正指示一覧","対象："+fileName,"",
+      ...sorted.map(m=>labelOf(m))];
+    if(g)lines.push("","全体に及ぶ指示",g);
+    bytes=makeDocx(lines);name=base+".docx";
+    type="application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  }else{
+    let out="校正指示一覧\n\n対象："+fileName+"\n\n";
+    sorted.forEach(m=>{out+=labelOf(m)+"\n"});
+    if(g)out+="\n全体に及ぶ指示\n\n"+g+"\n";
+    bytes=out;name=base+".txt";type="text/plain";
+  }
+  const saved=await saveBytes(bytes,name,type);
+  guide(saved?"指示一覧を書き出しました。":"指示一覧の書き出しを取り消しました。");
+};
+$("exportpdf").onclick=async()=>{
+  guide("校正済みPDFを作成しています。少しお待ちください。");
+  try{
+    const {PDFDocument,rgb,PDFName}=PDFLib;
+    const doc=await PDFDocument.load(pdfBytes.slice());
+    const red=rgb(0.83,0,0);
+    const imgCache=new Map();
+    const labelImage=async(label,size)=>{
+      const key=size.toFixed(1)+"|"+label;
+      if(imgCache.has(key))return imgCache.get(key);
+      const SS=4,pad=2;
+      const c=document.createElement("canvas");
+      let ctx=c.getContext("2d");
+      ctx.font="600 "+(size*SS)+"px sans-serif";
+      const tw=ctx.measureText(label).width/SS;
+      c.width=Math.ceil((tw+pad*2)*SS);
+      c.height=Math.ceil((size*1.35+pad*2)*SS);
+      ctx=c.getContext("2d");
+      ctx.fillStyle="rgba(255,255,255,0.82)";
+      ctx.fillRect(0,0,c.width,c.height);
+      ctx.font="600 "+(size*SS)+"px sans-serif";
+      ctx.fillStyle="#d40000";
+      ctx.textBaseline="alphabetic";
+      ctx.fillText(label,pad*SS,(pad+size)*SS);
+      const blob=await new Promise(r=>c.toBlob(r,"image/png"));
+      const img=await doc.embedPng(await blob.arrayBuffer());
+      const out={img,tw,w:tw+pad*2,h:size*1.35+pad*2,pad};
+      imgCache.set(key,out);
+      return out;
+    };
+    const measureCanvas=document.createElement("canvas").getContext("2d");
+    for(const m of marks){
+      const page=doc.getPage(m.page-1),{width:W,height:H}=page.getSize();
+      const rects=m.rects&&m.rects.length?m.rects:[{x:m.x-0.03,y:m.y-0.01,w:0.06,h:0.02}];
+      const pr=rects.map(r=>({x:r.x*W,w:r.w*W,top:H-r.y*H,bottom:H-(r.y+r.h)*H}));
+      const first=pr[0],last=pr[pr.length-1];
+      const annots=page.node.Annots&&page.node.Annots();
+      if(annots)for(let i=annots.size()-1;i>=0;i--){
+        const d0=doc.context.lookup(annots.get(i));
+        const d=d0&&d0.dict?d0.dict:d0;
+        const st=d&&d.get&&d.get(PDFName.of("Subtype"));
+        if(st&&st.toString()==="/Link")annots.remove(i);
+      }
+      if(m.type==="delete"||m.type==="replace"){
+        pr.forEach(r=>page.drawLine({start:{x:r.x,y:(r.top+r.bottom)/2},
+          end:{x:r.x+r.w,y:(r.top+r.bottom)/2},thickness:1.2,color:red}));
+      }else if(m.type==="keep"){
+        pr.forEach(r=>page.drawRectangle({x:r.x-2,y:r.bottom-2,width:r.w+4,
+          height:(r.top-r.bottom)+4,borderColor:red,borderWidth:1.5}));
+      }else if(m.type==="line"){
+        pr.forEach(r=>page.drawLine({start:{x:r.x,y:r.bottom-2},
+          end:{x:r.x+r.w,y:r.bottom-2},thickness:1.2,color:red}));
+      }else if(["insert","newline","nonewline","space","nospace"].includes(m.type)){
+        page.drawLine({start:{x:last.x+last.w,y:last.bottom-3},
+          end:{x:last.x+last.w,y:last.top+3},thickness:1.2,color:red});
+      }
+      const label=markLabel(m);
+      if(label){
+        let size=Math.max(7.5,Math.min(10.5,(first.top-first.bottom)*0.75));
+        measureCanvas.font="600 "+size+"px sans-serif";
+        let tw=measureCanvas.measureText(label).width;
+        if(tw>W-12){size=Math.max(7,size*(W-12)/tw);
+          measureCanvas.font="600 "+size+"px sans-serif";
+          tw=measureCanvas.measureText(label).width}
+        const li=await labelImage(label,size);
+        let labelX=tw<=first.w*1.2?first.x+first.w/2-tw/2:first.x;
+        labelX=Math.min(Math.max(labelX,2),Math.max(2,W-tw-2));
+        let imgY=first.top+3-li.pad;
+        if(imgY+li.h>H-2)imgY=last.bottom-3-li.h+li.pad;
+        page.drawImage(li.img,{x:labelX-li.pad,y:imgY,width:li.w,height:li.h});
+        if(m.type==="box"){
+          page.drawRectangle({x:labelX-li.pad-1,y:imgY-1,width:li.w+2,height:li.h+2,
+            borderColor:red,borderWidth:1.5});
+        }
+      }
+    }
+    const out=await doc.save();
+    const name=fileName.replace(/\.pdf$/i,"")+"_校正済み.pdf";
+    const saved=await saveBytes(out,name,"application/pdf");
+    if(!saved){guide("校正済みPDFの書き出しを取り消しました。");return}
+    const d=$("done");d.style.display="block";
+    d.textContent="書き出しが終わりました。「"+name+"」を保存しました。開いて、赤字が見えるか確かめてください。";
+    guide("書き出しが終わりました。保存したPDFを開いて確かめてください。");
+  }catch(e){
+    guide("書き出しに失敗しました："+e.message);
+  }
+};
+</script>
+</body>
+</html>
